@@ -125,7 +125,7 @@ export async function createServer() {
     app.get('/robots.txt', (req: Request, res: Response) => {
       const fileName = req.hostname.toLowerCase() === 'verify.we-cush.com'
         ? 'robots-verify.txt'
-        : 'robots.txt';
+        : 'robots-passport.txt';
       res.type('text/plain; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.sendFile(path.join(distPath, fileName));
@@ -134,7 +134,7 @@ export async function createServer() {
     app.get('/sitemap.xml', (req: Request, res: Response) => {
       const fileName = req.hostname.toLowerCase() === 'verify.we-cush.com'
         ? 'sitemap-verify.xml'
-        : 'sitemap.xml';
+        : 'sitemap-passport.xml';
       res.type('application/xml; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.sendFile(path.join(distPath, fileName));

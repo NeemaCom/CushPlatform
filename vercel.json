@@ -4,28 +4,14 @@
   "outputDirectory": "dist",
   "headers": [
     {
-      "source": "/robots.txt",
+      "source": "/robots(-passport|-verify)?\\.txt",
       "headers": [
         { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
         { "key": "Cache-Control", "value": "public, max-age=3600" }
       ]
     },
     {
-      "source": "/robots-verify.txt",
-      "headers": [
-        { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
-        { "key": "Cache-Control", "value": "public, max-age=3600" }
-      ]
-    },
-    {
-      "source": "/sitemap.xml",
-      "headers": [
-        { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
-        { "key": "Cache-Control", "value": "public, max-age=3600" }
-      ]
-    },
-    {
-      "source": "/sitemap-verify.xml",
+      "source": "/sitemap(-passport|-verify)?\\.xml",
       "headers": [
         { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
         { "key": "Cache-Control", "value": "public, max-age=3600" }
@@ -44,6 +30,14 @@
       ]
     }
   ],
+  "redirects": [
+    {
+      "source": "/",
+      "has": [{ "type": "host", "value": "verify.we-cush.com" }],
+      "destination": "/verify",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/:path*",
@@ -55,14 +49,17 @@
       "destination": "/robots-verify.txt"
     },
     {
+      "source": "/robots.txt",
+      "destination": "/robots-passport.txt"
+    },
+    {
       "source": "/sitemap.xml",
       "has": [{ "type": "host", "value": "verify.we-cush.com" }],
       "destination": "/sitemap-verify.xml"
     },
     {
-      "source": "/",
-      "has": [{ "type": "host", "value": "verify.we-cush.com" }],
-      "destination": "/verify/index.html"
+      "source": "/sitemap.xml",
+      "destination": "/sitemap-passport.xml"
     },
     {
       "source": "/passport/:path*",
