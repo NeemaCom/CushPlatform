@@ -1,10 +1,37 @@
 import { createDecipheriv, createCipheriv, randomBytes } from "node:crypto";
-import { inflateSync } from "node:zlib";
+import { mkdir } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  getDocument,
+  type PDFDocumentProxy,
+} from "pdfjs-dist/legacy/build/pdf.mjs";
+import { createWorker } from "tesseract.js";
 import { z } from "zod";
 import { isIsoCurrencyCode } from "./currency-catalog";
 
 export const MAX_EVIDENCE_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_EXTRACTED_TEXT_CHARS = 25_000;
+export const MAX_EVIDENCE_PDF_PAGES = 20;
+export const MAX_EVIDENCE_OCR_PAGES = 10;
+
+const PDF_OCR_MIN_NATIVE_CHARACTERS = 60;
+const PDF_OCR_MAX_PIXELS = 4_000_000;
+const PDF_OCR_MAX_DIMENSION = 2_400;
+const PDF_OCR_RUNTIME_DIRECTORY = join(tmpdir(), "cush-passport-ocr");
+const requireFromEvidenceService = createRequire(import.meta.url);
+const pdfjsBuildPath = requireFromEvidenceService.resolve("pdfjs-dist/legacy/build/pdf.mjs");
+const pdfjsRoot = resolve(dirname(dirname(pdfjsBuildPath)));
+const englishOcrData = requireFromEvidenceService("@tesseract.js-data/eng") as {
+  langPath: string;
+  gzip: boolean;
+};
+
+function pdfResourceUrl(directory: string): string {
+  return pathToFileURL(join(pdfjsRoot, directory) + sep).href;
+}
 
 const optionalText = (max: number) => z.string().trim().max(max).default("");
 const amountText = z.string().trim().max(32).default("").refine(
@@ -316,120 +343,193 @@ function parseCsvRows(text: string): string[][] {
   return rows;
 }
 
-function decodePdfLiteral(value: string): string {
-  let result = "";
-  for (let index = 0; index < value.length; index += 1) {
-    const char = value[index];
-    if (char !== "\\") {
-      result += char;
-      continue;
-    }
-    const next = value[index + 1];
-    if (next === undefined) continue;
-    index += 1;
-    if (next === "n") result += "\n";
-    else if (next === "r") result += "\r";
-    else if (next === "t") result += "\t";
-    else if (next === "b") result += "\b";
-    else if (next === "f") result += "\f";
-    else if (next === "\n") continue;
-    else if (next === "\r") {
-      if (value[index + 1] === "\n") index += 1;
-    } else if (/[0-7]/.test(next)) {
-      let octal = next;
-      for (let count = 0; count < 2 && /[0-7]/.test(value[index + 1] ?? ""); count += 1) {
-        octal += value[++index];
-      }
-      result += String.fromCharCode(parseInt(octal, 8));
-    } else {
-      result += next;
-    }
+export class EvidencePdfReadError extends Error {
+  constructor(message = "The PDF could not be read. Upload an unlocked, non-corrupt PDF.") {
+    super(message);
+    this.name = "EvidencePdfReadError";
   }
-  return result;
 }
 
-function decodePdfHex(value: string): string {
-  const bytes = Buffer.from(value.length % 2 ? `${value}0` : value, "hex");
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
-    const points: number[] = [];
-    for (let index = 2; index + 1 < bytes.length; index += 2) points.push(bytes.readUInt16BE(index));
-    return String.fromCharCode(...points);
+export class EvidencePdfOcrUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super("Scanned-PDF reading is temporarily unavailable. Try again later or upload a text-searchable PDF or CSV.");
+    this.name = "EvidencePdfOcrUnavailableError";
+    if (cause !== undefined) {
+      Object.defineProperty(this, "cause", { value: cause, configurable: true });
+    }
   }
-  return bytes.toString("latin1");
 }
 
-function pdfTextFromStream(stream: string): string[] {
-  const found: string[] = [];
-  for (const match of stream.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj/g)) {
-    found.push(decodePdfLiteral(match[1]));
-  }
-  for (const match of stream.matchAll(/\[((?:.|\n)*?)\]\s*TJ/g)) {
-    for (const literal of match[1].matchAll(/\(((?:\\.|[^\\)])*)\)/g)) {
-      found.push(decodePdfLiteral(literal[1]));
-    }
-    for (const hex of match[1].matchAll(/<([0-9a-fA-F]{4,})>/g)) {
-      found.push(decodePdfHex(hex[1]));
-    }
-  }
-  for (const match of stream.matchAll(/<([0-9a-fA-F]{4,})>\s*Tj/g)) {
-    found.push(decodePdfHex(match[1]));
-  }
-  return found;
+export type EvidenceExtractionMethod =
+  | "csv-text-v1"
+  | "pdfjs-text-v1"
+  | "pdfjs-ocr-v1"
+  | "pdfjs-no-text-v1";
+
+export interface EvidenceDraft {
+  text: string;
+  extractionMethod: EvidenceExtractionMethod;
 }
 
-export function extractPdfDraft(file: Buffer): string {
-  const raw = file.toString("latin1");
-  const streams: string[] = [];
-  let cursor = 0;
-  let decompressedBytes = 0;
-  while (true) {
-    const startMarker = raw.indexOf("stream", cursor);
-    if (startMarker < 0) break;
-    let dataStart = startMarker + 6;
-    if (raw[dataStart] === "\r" && raw[dataStart + 1] === "\n") dataStart += 2;
-    else if (raw[dataStart] === "\n" || raw[dataStart] === "\r") dataStart += 1;
-    const endMarker = raw.indexOf("endstream", dataStart);
-    if (endMarker < 0) break;
-    const headerStart = raw.lastIndexOf("endobj", startMarker);
-    const header = raw.slice(headerStart < 0 ? 0 : headerStart, startMarker);
-    let streamBytes: Buffer<ArrayBufferLike> = Buffer.from(raw.slice(dataStart, endMarker), "latin1");
-    if (header.includes("/FlateDecode")) {
-      try {
-        streamBytes = inflateSync(streamBytes, { maxOutputLength: 20 * 1024 * 1024 });
-      } catch {
-        cursor = endMarker + 9;
-        continue;
-      }
-    } else if (/\/Filter\b/.test(header)) {
-      cursor = endMarker + 9;
-      continue;
-    }
-    decompressedBytes += streamBytes.length;
-    if (decompressedBytes > 20 * 1024 * 1024) {
-      throw new Error("The PDF contains too much decompressed content to preview safely.");
-    }
-    streams.push(streamBytes.toString("latin1"));
-    cursor = endMarker + 9;
-  }
-
-  const extracted = streams.flatMap(pdfTextFromStream).join("\n")
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, " ")
+function normalizeExtractedText(value: string): string {
+  return value
+    .replace(/\u0000/g, " ")
+    .replace(/\uFFFD/g, " ")
     .replace(/[ \t]+\n/g, "\n")
-    .trim();
-  return extracted.slice(0, MAX_EXTRACTED_TEXT_CHARS);
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, MAX_EXTRACTED_TEXT_CHARS);
 }
 
-export function extractEvidenceDraft(file: Buffer, mimeType: string): string {
+type PdfCanvasAndContext = {
+  canvas: { toBuffer(format: "image/png"): Buffer };
+  context: CanvasRenderingContext2D;
+};
+
+type PdfCanvasFactory = {
+  create(width: number, height: number): PdfCanvasAndContext;
+  destroy(value: PdfCanvasAndContext): void;
+};
+
+async function extractScannedPdfText(
+  pdf: PDFDocumentProxy,
+): Promise<string> {
+  if (pdf.numPages > MAX_EVIDENCE_OCR_PAGES) {
+    throw new EvidencePdfReadError(
+      `This scanned PDF has more than ${MAX_EVIDENCE_OCR_PAGES} pages. Split it into smaller files before uploading.`,
+    );
+  }
+
+  let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
+  try {
+    await mkdir(PDF_OCR_RUNTIME_DIRECTORY, { recursive: true });
+    worker = await createWorker("eng", undefined, {
+      langPath: englishOcrData.langPath,
+      gzip: englishOcrData.gzip,
+      cachePath: PDF_OCR_RUNTIME_DIRECTORY,
+      logger: () => undefined,
+    });
+    const canvasFactory = pdf.canvasFactory as PdfCanvasFactory;
+    const pages: string[] = [];
+
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const dimensionScale = Math.min(
+        1,
+        PDF_OCR_MAX_DIMENSION / baseViewport.width,
+        PDF_OCR_MAX_DIMENSION / baseViewport.height,
+      );
+      const areaScale = Math.sqrt(
+        PDF_OCR_MAX_PIXELS / (baseViewport.width * baseViewport.height),
+      );
+      const viewport = page.getViewport({ scale: Math.min(1.5, dimensionScale, areaScale) });
+      const canvas = canvasFactory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
+
+      try {
+        await page.render({
+          canvasContext: canvas.context,
+          canvas: canvas.canvas as unknown as HTMLCanvasElement,
+          viewport,
+        }).promise;
+        const result = await worker.recognize(canvas.canvas.toBuffer("image/png"));
+        pages.push(result.data.text);
+      } finally {
+        canvasFactory.destroy(canvas);
+        page.cleanup();
+      }
+    }
+
+    return normalizeExtractedText(pages.join("\n"));
+  } catch (error) {
+    if (error instanceof EvidencePdfReadError) throw error;
+    throw new EvidencePdfOcrUnavailableError(error);
+  } finally {
+    await worker?.terminate().catch(() => undefined);
+  }
+}
+
+export async function extractPdfDraft(file: Buffer): Promise<EvidenceDraft> {
+  if (file.subarray(0, 5).toString("ascii") !== "%PDF-") {
+    throw new EvidencePdfReadError("This file does not appear to be a valid PDF.");
+  }
+
+  let loadingTask: ReturnType<typeof getDocument> | null = null;
+  try {
+    loadingTask = getDocument({
+      data: new Uint8Array(file),
+      cMapUrl: pdfResourceUrl("cmaps"),
+      cMapPacked: true,
+      standardFontDataUrl: pdfResourceUrl("standard_fonts"),
+      wasmUrl: pdfResourceUrl("wasm"),
+      useSystemFonts: true,
+      stopAtErrors: true,
+      maxImageSize: PDF_OCR_MAX_PIXELS,
+    });
+    const pdf = await loadingTask.promise;
+    if (pdf.numPages > MAX_EVIDENCE_PDF_PAGES) {
+      throw new EvidencePdfReadError(
+        `This PDF has more than ${MAX_EVIDENCE_PDF_PAGES} pages. Split it into smaller files before uploading.`,
+      );
+    }
+
+    const pageTexts: string[] = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      try {
+        const content = await page.getTextContent();
+        const pageText = content.items
+          .filter((item) => "str" in item)
+          .map((item) => {
+            const textItem = item as { str: string; hasEOL?: boolean };
+            return `${textItem.str}${textItem.hasEOL ? "\n" : " "}`;
+          })
+          .join("");
+        pageTexts.push(pageText);
+      } finally {
+        page.cleanup();
+      }
+    }
+
+    const nativeText = normalizeExtractedText(pageTexts.join("\n"));
+    const readableCharacters = nativeText.replace(/\s/g, "").length;
+    if (readableCharacters >= PDF_OCR_MIN_NATIVE_CHARACTERS) {
+      return { text: nativeText, extractionMethod: "pdfjs-text-v1" };
+    }
+
+    let ocrText: string;
+    try {
+      ocrText = await extractScannedPdfText(pdf);
+    } catch (error) {
+      if (nativeText && error instanceof EvidencePdfOcrUnavailableError) {
+        return { text: nativeText, extractionMethod: "pdfjs-text-v1" };
+      }
+      throw error;
+    }
+    return {
+      text: ocrText || nativeText,
+      extractionMethod: ocrText ? "pdfjs-ocr-v1" : "pdfjs-no-text-v1",
+    };
+  } catch (error) {
+    if (error instanceof EvidencePdfReadError || error instanceof EvidencePdfOcrUnavailableError) {
+      throw error;
+    }
+    throw new EvidencePdfReadError();
+  } finally {
+    await loadingTask?.destroy().catch(() => undefined);
+  }
+}
+
+export async function extractEvidenceDraft(file: Buffer, mimeType: string): Promise<EvidenceDraft> {
   if (mimeType === "text/csv") {
     const decoded = new TextDecoder("utf-8", { fatal: true }).decode(file);
     const rows = parseCsvRows(decoded);
-    if (!rows.length) return "";
-    return rows.map((row) => row.join(" | ")).join("\n").slice(0, MAX_EXTRACTED_TEXT_CHARS);
+    return {
+      text: rows.map((row) => row.join(" | ")).join("\n").slice(0, MAX_EXTRACTED_TEXT_CHARS),
+      extractionMethod: "csv-text-v1",
+    };
   }
   if (mimeType === "application/pdf") {
-    if (file.subarray(0, 5).toString("ascii") !== "%PDF-") {
-      throw new Error("This file does not appear to be a valid PDF.");
-    }
     return extractPdfDraft(file);
   }
   throw new Error("Upload a PDF or CSV file.");

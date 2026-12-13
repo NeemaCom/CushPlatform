@@ -22,3 +22,4 @@
 - [Cush Verify activation policy](cush-verify-onboarding-policy.md) — official-email activation grants workspace access and five promotional report credits, without pre-access admin review.
 - [Node network block lists](node-blocklist-dual-stack.md) — verify public IPv4 behavior after adding IPv4-mapped IPv6 ranges to a Node `BlockList`.
 - [Cush compact journey design](cush-compact-journey-design.md) — future Cush interfaces should be compact and welcoming, with forms revealed progressively.
+- [Passport evidence storage](passport-evidence-storage.md) — use private Cloudflare R2 for encrypted Passport files; server-only credentials and a verified migration are required.

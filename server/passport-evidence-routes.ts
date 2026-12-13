@@ -25,6 +25,8 @@ import {
   decryptEvidenceJson,
   encryptEvidenceBytes,
   encryptEvidenceJson,
+  EvidencePdfOcrUnavailableError,
+  EvidencePdfReadError,
   EvidenceEncryptionUnavailableError,
   evidenceDraftCorrectionSchema,
   evidenceReviewSchema,
@@ -36,6 +38,13 @@ import {
   passportFinancialProfileSchema,
   validatePassportFinancialProfilePeriod,
 } from "./passport-evidence-service";
+import {
+  deleteEncryptedPassportEvidence,
+  downloadEncryptedPassportEvidence,
+  PassportEvidenceStorageNotConfiguredError,
+  PassportEvidenceStorageOperationError,
+  uploadEncryptedPassportEvidence,
+} from "./passport-evidence-storage";
 
 const storedReviewSchema = z.object({
   notes: z.string(),
@@ -120,6 +129,18 @@ function sendEvidenceError(res: Response, error: unknown, fallback: string) {
       error: "Secure document storage is not configured. Please contact Cush support.",
     });
   }
+  if (error instanceof PassportEvidenceStorageNotConfiguredError) {
+    return res.status(503).json({
+      code: "PASSPORT_EVIDENCE_OBJECT_STORAGE_NOT_CONFIGURED",
+      error: "Private document storage is not configured. Please contact Cush support.",
+    });
+  }
+  if (error instanceof PassportEvidenceStorageOperationError) {
+    return res.status(503).json({
+      code: "PASSPORT_EVIDENCE_OBJECT_STORAGE_UNAVAILABLE",
+      error: "Private document storage is temporarily unavailable. Please try again.",
+    });
+  }
   if (error instanceof z.ZodError) {
     return res.status(400).json({ error: error.issues[0]?.message ?? "Invalid evidence details." });
   }
@@ -145,11 +166,19 @@ function safeDownloadName(fileName: string): string {
   return fileName.replace(/[\r\n"\\/]/g, "_").slice(0, 180) || "evidence-document";
 }
 
-function sendEncryptedFile(
-  res: Response,
+async function getDecryptedEvidenceFile(
   row: typeof cushPassportEvidenceSubmissions.$inferSelect,
-) {
-  const bytes = decryptEvidenceBytes(row.encryptedFile);
+): Promise<Buffer> {
+  const encryptedEnvelope = row.storagePath
+    ? await downloadEncryptedPassportEvidence(row.storagePath)
+    : row.encryptedFile;
+  if (!encryptedEnvelope) {
+    throw new Error("Passport evidence file storage reference is missing.");
+  }
+  return decryptEvidenceBytes(encryptedEnvelope);
+}
+
+function sendEvidenceFile(res: Response, row: typeof cushPassportEvidenceSubmissions.$inferSelect, bytes: Buffer) {
   res.setHeader("Content-Type", row.mimeType);
   res.setHeader("Content-Length", bytes.length);
   res.setHeader("Content-Disposition", `attachment; filename="${safeDownloadName(row.fileName)}"`);
@@ -414,12 +443,15 @@ export function registerPassportEvidenceRoutes(app: Express) {
         return res.status(415).json({ error: "Choose a file whose extension matches its PDF or CSV format." });
       }
 
+      let uploadedStoragePath: string | null = null;
       try {
-        const extraction = extractEvidenceDraft(file, contentType);
         if (period === "post_arrival" && !(await getConfirmedArrivalDate(req.userId!))) {
           return res.status(409).json({ error: "Confirm your arrival before submitting post-arrival evidence." });
         }
-        const currencyDetection = detectCurrenciesInText(extraction);
+        const extraction = await extractEvidenceDraft(file, contentType);
+        const currencyDetection = detectCurrenciesInText(extraction.text);
+        const encryptedFile = encryptEvidenceBytes(file);
+        uploadedStoragePath = await uploadEncryptedPassportEvidence(encryptedFile);
         const [row] = await db.transaction(async (tx) => {
           const inserted = await tx.insert(cushPassportEvidenceSubmissions).values({
             userId: req.userId!,
@@ -431,10 +463,11 @@ export function registerPassportEvidenceRoutes(app: Express) {
             fileSize: file.length,
             countryCode: metadata.data.countryCode,
             currencyCode: metadata.data.currencyCode,
-            encryptedFile: encryptEvidenceBytes(file),
+            encryptedFile: null,
+            storagePath: uploadedStoragePath,
             encryptedExtraction: encryptEvidenceJson({
-              text: extraction,
-              parser: contentType === "text/csv" ? "csv-text-v1" : "pdf-text-v1",
+              text: extraction.text,
+              parser: extraction.extractionMethod,
               currencyDetection,
             }),
           }).returning();
@@ -455,19 +488,27 @@ export function registerPassportEvidenceRoutes(app: Express) {
         });
         return res.status(201).json({
           submission: documentMetadata(row),
-          extractedDraft: extraction,
-          extractionStatus: extraction ? "text_extracted" : "no_text_found",
+          extractedDraft: extraction.text,
+          extractionStatus: extraction.text ? "text_extracted" : "no_text_found",
+          extractionMethod: extraction.extractionMethod,
           currencyDetection,
         });
       } catch (error) {
+        if (uploadedStoragePath) {
+          await deleteEncryptedPassportEvidence(uploadedStoragePath).catch((cleanupError) => {
+            console.error("Passport evidence upload cleanup failed", {
+              errorType: cleanupError instanceof Error ? cleanupError.name : "UnknownError",
+            });
+          });
+        }
         if (error instanceof TypeError && contentType === "text/csv") {
           return res.status(400).json({ error: "The CSV must use valid UTF-8 text." });
         }
-        if (error instanceof Error && error.message.includes("decompressed content")) {
-          return res.status(413).json({ error: error.message });
-        }
-        if (error instanceof Error && error.message.includes("valid PDF")) {
+        if (error instanceof EvidencePdfReadError) {
           return res.status(400).json({ error: error.message });
+        }
+        if (error instanceof EvidencePdfOcrUnavailableError) {
+          return res.status(503).json({ error: error.message });
         }
         if (error instanceof EvidenceEncryptionUnavailableError) {
           return sendEvidenceError(res, error, "Passport evidence upload failed");
@@ -487,7 +528,7 @@ export function registerPassportEvidenceRoutes(app: Express) {
         eq(cushPassportEvidenceSubmissions.userId, req.userId!),
       )).limit(1);
       if (!row) return res.status(404).json({ error: "Document not found." });
-      const extraction = decryptEvidenceJson<{ text: string }>(row.encryptedExtraction);
+       const extraction = decryptEvidenceJson<{ text: string; parser?: string }>(row.encryptedExtraction);
       const correction = row.encryptedCorrection
         ? decryptEvidenceJson<{ text: string }>(row.encryptedCorrection).text
         : null;
@@ -504,6 +545,7 @@ export function registerPassportEvidenceRoutes(app: Express) {
       return res.json({
         submission: documentMetadata(row),
         extractedDraft: extraction.text,
+        extractionMethod: extraction.parser ?? "legacy-pdf-text",
         correctedDraft: correction,
         currencyDetection: detectCurrenciesInText(correction ?? extraction.text),
         events: events.map((event) => ({
@@ -592,17 +634,26 @@ export function registerPassportEvidenceRoutes(app: Express) {
     noStore(res);
     const id = validId(req.params.id);
     if (!id) return res.status(400).json({ error: "Invalid document ID." });
+    const deletedStorageBackup: { current: { path: string; encryptedEnvelope: string } | null } = {
+      current: null,
+    };
     try {
       const removed = await db.transaction(async (tx) => {
         const [existing] = await tx.select({
           id: cushPassportEvidenceSubmissions.id,
           reviewStatus: cushPassportEvidenceSubmissions.reviewStatus,
+          storagePath: cushPassportEvidenceSubmissions.storagePath,
         }).from(cushPassportEvidenceSubmissions).where(and(
           eq(cushPassportEvidenceSubmissions.id, id),
           eq(cushPassportEvidenceSubmissions.userId, req.userId!),
-        )).limit(1);
+        )).for("update").limit(1);
         if (!existing || !["draft", "additional_information_required", "rejected"].includes(existing.reviewStatus)) {
-          return false;
+          return null;
+        }
+        if (existing.storagePath) {
+          const encryptedEnvelope = await downloadEncryptedPassportEvidence(existing.storagePath);
+          deletedStorageBackup.current = { path: existing.storagePath, encryptedEnvelope };
+          await deleteEncryptedPassportEvidence(existing.storagePath);
         }
         await recordEvidenceEvent(tx, {
           submissionId: id,
@@ -615,11 +666,30 @@ export function registerPassportEvidenceRoutes(app: Express) {
           eq(cushPassportEvidenceSubmissions.id, id),
           eq(cushPassportEvidenceSubmissions.userId, req.userId!),
         )).returning({ id: cushPassportEvidenceSubmissions.id });
-        return Boolean(row);
+        return row ?? null;
       });
-      if (!removed) return res.status(409).json({ error: "A document in active review cannot be deleted." });
+      if (!removed) {
+        if (deletedStorageBackup.current) {
+          await uploadEncryptedPassportEvidence(
+            deletedStorageBackup.current.encryptedEnvelope,
+            deletedStorageBackup.current.path,
+          );
+        }
+        return res.status(409).json({ error: "A document in active review cannot be deleted." });
+      }
       return res.json({ success: true });
     } catch (error) {
+      if (deletedStorageBackup.current) {
+        await uploadEncryptedPassportEvidence(
+          deletedStorageBackup.current.encryptedEnvelope,
+          deletedStorageBackup.current.path,
+        )
+          .catch((restoreError) => {
+            console.error("Passport evidence deletion restore failed", {
+              errorType: restoreError instanceof Error ? restoreError.name : "UnknownError",
+            });
+          });
+      }
       return sendEvidenceError(res, error, "Passport evidence deletion failed");
     }
   });
@@ -634,6 +704,7 @@ export function registerPassportEvidenceRoutes(app: Express) {
         eq(cushPassportEvidenceSubmissions.userId, req.userId!),
       )).limit(1);
       if (!row) return res.status(404).json({ error: "Document not found." });
+      const bytes = await getDecryptedEvidenceFile(row);
       await recordEvidenceEvent(db, {
         submissionId: id,
         userId: req.userId,
@@ -641,7 +712,7 @@ export function registerPassportEvidenceRoutes(app: Express) {
         actorType: "user",
         eventType: "document_accessed",
       });
-      return sendEncryptedFile(res, row);
+      return sendEvidenceFile(res, row, bytes);
     } catch (error) {
       return sendEvidenceError(res, error, "Passport evidence file access failed");
     }
@@ -699,7 +770,7 @@ export function registerPassportEvidenceRoutes(app: Express) {
           .innerJoin(users, eq(users.id, cushPassportEvidenceSubmissions.userId))
           .where(eq(cushPassportEvidenceSubmissions.id, id)).limit(1);
         if (!row) return res.status(404).json({ error: "Document not found." });
-        const extraction = decryptEvidenceJson<{ text: string }>(row.document.encryptedExtraction);
+        const extraction = decryptEvidenceJson<{ text: string; parser?: string }>(row.document.encryptedExtraction);
         const correction = row.document.encryptedCorrection
           ? decryptEvidenceJson<{ text: string }>(row.document.encryptedCorrection).text
           : null;
@@ -729,6 +800,7 @@ export function registerPassportEvidenceRoutes(app: Express) {
             displayName: [row.firstName, row.lastName].filter(Boolean).join(" ") || "Passport user",
           },
           extractedDraft: extraction.text,
+          extractionMethod: extraction.parser ?? "legacy-pdf-text",
           correctedDraft: correction,
           currencyDetection: detectCurrenciesInText(correction ?? extraction.text),
           review,
@@ -758,6 +830,7 @@ export function registerPassportEvidenceRoutes(app: Express) {
         const [row] = await db.select().from(cushPassportEvidenceSubmissions)
           .where(eq(cushPassportEvidenceSubmissions.id, id)).limit(1);
         if (!row) return res.status(404).json({ error: "Document not found." });
+        const bytes = await getDecryptedEvidenceFile(row);
         await recordEvidenceEvent(db, {
           submissionId: id,
           userId: row.userId,
@@ -765,7 +838,7 @@ export function registerPassportEvidenceRoutes(app: Express) {
           actorType: "admin",
           eventType: "document_accessed",
         });
-        return sendEncryptedFile(res, row);
+        return sendEvidenceFile(res, row, bytes);
       } catch (error) {
         return sendEvidenceError(res, error, "Admin Passport evidence file access failed");
       }

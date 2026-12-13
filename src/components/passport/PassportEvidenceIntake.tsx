@@ -80,6 +80,7 @@ type Submission = {
 type SubmissionDetail = {
   submission: Submission;
   extractedDraft: string;
+  extractionMethod: string;
   correctedDraft: string | null;
   currencyDetection: {
     detectedCurrencyCodes: string[];
@@ -206,6 +207,7 @@ async function uploadDocument(file: File, metadata: {
     submission: Submission;
     extractedDraft: string;
     extractionStatus: string;
+    extractionMethod: string;
     currencyDetection: SubmissionDetail["currencyDetection"];
   };
 }
@@ -490,7 +492,9 @@ export default function PassportEvidenceIntake({
       toast({
         title: "Private document uploaded",
         description: result.extractionStatus === "text_extracted"
-          ? "Review the extracted draft, correct it if needed, then submit for Cush review."
+          ? result.extractionMethod === "pdfjs-ocr-v1"
+            ? "This scanned PDF was read with OCR. Check every amount carefully, correct anything needed, then submit for Cush review."
+            : "Review the extracted draft, correct it if needed, then submit for Cush review."
           : "No text could be extracted. Add a summary or correction before submitting.",
       });
     },
@@ -1027,7 +1031,7 @@ export default function PassportEvidenceIntake({
           <summary className="flex cursor-pointer list-none items-start justify-between gap-3 [&::-webkit-details-marker]:hidden">
             <span>
               <span id={`evidence-upload-heading-${period}`} className="block text-sm font-bold text-slate-900">Add a supporting document</span>
-              <span className="mt-1 block text-sm leading-6 text-slate-500">PDF and CSV only, up to 5 MB. Files and extracted text are encrypted before they are saved.</span>
+              <span className="mt-1 block text-sm leading-6 text-slate-500">PDF and CSV only, up to 5 MB. PDFs may contain up to 20 pages; scanned PDFs use OCR for up to 10 pages. Files and extracted text are encrypted before they are saved.</span>
             </span>
             <span className="flex shrink-0 items-center gap-2 text-xs font-semibold text-indigo-700">
               {(documentsQuery.data?.submissions.length ?? 0) > 0
@@ -1153,7 +1157,15 @@ export default function PassportEvidenceIntake({
                       </div>
                       {!detailQuery.data.extractedDraft && (
                         <p className="mt-3 flex gap-2 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-                          <AlertCircle className="h-4 w-4 shrink-0" /> No text was extracted. This can happen with scanned PDFs; add a concise summary or correction below.
+                          <AlertCircle className="h-4 w-4 shrink-0" />
+                          {detailQuery.data.extractionMethod === "pdfjs-no-text-v1"
+                            ? "No readable text was found, even after OCR. Add a concise summary or correction below."
+                            : "No text was extracted from this upload. If it is a scan, upload it again so OCR can try, or add a concise summary below."}
+                        </p>
+                      )}
+                      {detailQuery.data.extractionMethod === "pdfjs-ocr-v1" && (
+                        <p className="mt-3 flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+                          <AlertCircle className="h-4 w-4 shrink-0" /> OCR read this scanned PDF. Confirm every amount and date against the original document before submitting.
                         </p>
                       )}
                       <div className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-white p-3 text-xs">
