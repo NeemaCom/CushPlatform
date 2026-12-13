@@ -142,12 +142,12 @@ export default function PublicPassport() {
         </div>
       </div>
 
-      <div className="max-w-3xl mx-auto px-4 py-10 space-y-6">
+      <main className="max-w-3xl mx-auto px-4 py-10 space-y-6">
 
         {/* Hero Score Card */}
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           <div className="bg-gradient-to-br from-slate-900 to-slate-800 px-8 pt-8 pb-10 text-white text-center">
-            <p className="text-slate-400 text-xs uppercase tracking-widest font-semibold mb-6">Cush Score</p>
+            <h1 className="text-slate-400 text-xs uppercase tracking-widest font-semibold mb-6">Cush Score</h1>
 
             <div className="relative inline-block">
               <ScoreGauge
@@ -250,7 +250,7 @@ export default function PublicPassport() {
             For verification queries, contact <span className="text-blue-600">verify@we-cush.com</span>
           </p>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

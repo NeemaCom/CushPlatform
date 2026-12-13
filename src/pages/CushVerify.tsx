@@ -442,7 +442,7 @@ export default function CushVerify() {
             <span className="text-xs font-medium">Cush Verify <span className="mx-1 text-blue-200/50">·</span> Beta</span>
           </div>
           <p className="text-xs text-blue-100/60">A conversation about financial identity across borders.</p>
-          <Link href="/" className="inline-flex items-center gap-1.5 text-xs font-semibold transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-300">Cush Passport <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>
+          <a href="https://app.we-cush.com/" className="inline-flex items-center gap-1.5 text-xs font-semibold transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-300">Cush Passport <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></a>
         </div>
       </footer>
     </main>

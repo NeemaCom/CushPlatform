@@ -6,7 +6,7 @@ export default function PrivacyPolicy() {
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 sm:px-8">
           <Link href="/" className="inline-flex items-center" aria-label="Cush home">
-            <img src="/cush-wordmark.png" alt="Cush" className="h-9 w-auto max-w-[180px] object-contain" />
+            <img src="/cush-wordmark.png" alt="Cush" width={180} height={36} className="h-9 w-auto max-w-[180px] object-contain" />
           </Link>
           <Link href="/" className="text-sm font-semibold text-[#3530a8] hover:text-[#242080]">
             Back to Cush

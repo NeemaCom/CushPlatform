@@ -1,5 +1,6 @@
 import express, { type Request, Response, NextFunction } from "express";
 import cors from "cors";
+import fs from "fs";
 import { registerRoutes } from "./routes";
 import path from "path";
 import { createServer as createViteServer } from "vite";
@@ -8,6 +9,7 @@ import { clearExpiredAdminAuditIps, isAdminAuditTableMissing } from "./admin-aud
 import { getAllowedFrontendOrigins } from "./origin-policy";
 import { purgeExpiredVisitorAnalytics } from "./visitor-intelligence-routes";
 import { registerCushVerifyStripeWebhook } from "./cush-verify-stripe-webhooks";
+import { injectSeoIntoHtml, resolveSeoMetadata } from "@shared/seo";
 
 const app = express();
 const isProduction = process.env.NODE_ENV === "production";
@@ -65,6 +67,7 @@ const allowedOrigins = getAllowedFrontendOrigins();
 
 app.use("/api", (req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
   next();
 });
 
@@ -108,12 +111,53 @@ export async function createServer() {
     });
     app.use(vite.middlewares);
   } else {
-    // Production: serve the pre-built Vite output
+    // Production: serve the pre-built Vite output with host-aware crawler files and SSR SEO head tags
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    const baseIndexHtmlPath = path.join(distPath, 'index.html');
+    const cachedBaseIndexHtml = fs.existsSync(baseIndexHtmlPath)
+      ? fs.readFileSync(baseIndexHtmlPath, 'utf-8')
+      : null;
+    const searchVerification = {
+      google: process.env.GOOGLE_SITE_VERIFICATION || process.env.VITE_GOOGLE_SITE_VERIFICATION,
+      bing: process.env.BING_SITE_VERIFICATION || process.env.VITE_BING_SITE_VERIFICATION,
+    };
+
+    app.get('/robots.txt', (req: Request, res: Response) => {
+      const fileName = req.hostname.toLowerCase() === 'verify.we-cush.com'
+        ? 'robots-verify.txt'
+        : 'robots.txt';
+      res.type('text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.sendFile(path.join(distPath, fileName));
+    });
+
+    app.get('/sitemap.xml', (req: Request, res: Response) => {
+      const fileName = req.hostname.toLowerCase() === 'verify.we-cush.com'
+        ? 'sitemap-verify.xml'
+        : 'sitemap.xml';
+      res.type('application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.sendFile(path.join(distPath, fileName));
+    });
+
+    app.use(express.static(distPath, { index: false }));
     app.get('*', (req: Request, res: Response) => {
       if (!req.path.startsWith('/api/')) {
-        res.sendFile(path.join(distPath, 'index.html'));
+        const meta = resolveSeoMetadata(req.path, req.hostname);
+        if (meta.robots.startsWith('noindex')) {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
+        if (cachedBaseIndexHtml) {
+          const html = injectSeoIntoHtml(
+            cachedBaseIndexHtml,
+            req.path,
+            req.hostname,
+            searchVerification,
+          );
+          res.type('text/html; charset=utf-8').send(html);
+        } else {
+          res.sendFile(baseIndexHtmlPath);
+        }
       }
     });
   }

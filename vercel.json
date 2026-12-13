@@ -2,11 +2,87 @@
   "framework": "vite",
   "buildCommand": "vite build",
   "outputDirectory": "dist",
+  "headers": [
+    {
+      "source": "/robots.txt",
+      "headers": [
+        { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    },
+    {
+      "source": "/robots-verify.txt",
+      "headers": [
+        { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    },
+    {
+      "source": "/sitemap.xml",
+      "headers": [
+        { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    },
+    {
+      "source": "/sitemap-verify.xml",
+      "headers": [
+        { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    },
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
+    {
+      "source": "/(admin|dashboard|login|support|contact|passport|account|verify/workspace|verify/login|verify/activate|verify/register|verify/complete)(/.*)?",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/:path*",
       "destination": "https://cushplatform.onrender.com/api/:path*"
     },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/robots.txt",
+      "has": [{ "type": "host", "value": "verify.we-cush.com" }],
+      "destination": "/robots-verify.txt"
+    },
+    {
+      "source": "/sitemap.xml",
+      "has": [{ "type": "host", "value": "verify.we-cush.com" }],
+      "destination": "/sitemap-verify.xml"
+    },
+    {
+      "source": "/",
+      "has": [{ "type": "host", "value": "verify.we-cush.com" }],
+      "destination": "/verify/index.html"
+    },
+    {
+      "source": "/passport/:path*",
+      "destination": "/passport-private/index.html"
+    },
+    {
+      "source": "/(dashboard|passport|admin|support|contact)",
+      "destination": "/passport-private/index.html"
+    },
+    {
+      "source": "/account/:path*",
+      "destination": "/passport-private/index.html"
+    },
+    {
+      "source": "/verify/(workspace|activate|register|complete)",
+      "destination": "/passport-private/index.html"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ]
 }

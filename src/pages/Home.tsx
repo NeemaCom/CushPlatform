@@ -248,6 +248,7 @@ export default function Home() {
     <div className="min-h-screen bg-white font-sans">
       <Nav />
 
+      <main>
       {/* ── Hero ─────────────────────────────────────────────────────────── */}
       <section className="relative overflow-hidden bg-white">
         {/* Subtle mesh background */}
@@ -436,6 +437,7 @@ export default function Home() {
           </div>
         </div>
       </section>
+      </main>
 
       {/* ── Footer ───────────────────────────────────────────────────────── */}
       <footer className="bg-slate-50 border-t border-slate-100 py-10 px-4 sm:px-6">
@@ -449,7 +451,8 @@ export default function Home() {
               height={24}
             />
           </div>
-          <div className="flex items-center gap-6 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center justify-center gap-6 text-xs text-slate-400">
+            <Link href="/sample"><span className="hover:text-slate-600 cursor-pointer transition-colors">Sample Passport</span></Link>
             <Link href="/privacy-policy"><span className="hover:text-slate-600 cursor-pointer transition-colors">Privacy Policy</span></Link>
             <Link href="/terms-of-service"><span className="hover:text-slate-600 cursor-pointer transition-colors">Terms of Use</span></Link>
             <a href="mailto:verify@we-cush.com" className="hover:text-slate-600 transition-colors">verify@we-cush.com</a>

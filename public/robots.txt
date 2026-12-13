@@ -1,0 +1,15 @@
+User-agent: *
+Allow: /
+Allow: /sample
+Allow: /privacy-policy
+Allow: /terms-of-service
+Disallow: /api/
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /passport
+Disallow: /account/
+Disallow: /support
+Disallow: /contact
+Disallow: /login
+
+Sitemap: https://app.we-cush.com/sitemap.xml

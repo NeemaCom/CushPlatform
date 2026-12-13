@@ -77,13 +77,13 @@ export default function SamplePassport() {
         </div>
       </div>
 
-      <div className="max-w-3xl mx-auto px-4 py-10 space-y-6">
+      <main className="max-w-3xl mx-auto px-4 py-10 space-y-6">
 
         {/* Demo Banner */}
         <div className="bg-blue-50 border border-blue-200 rounded-xl px-5 py-3.5 flex items-start gap-3">
           <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center flex-shrink-0 text-xs font-bold mt-0.5">i</div>
           <div>
-            <p className="text-sm font-semibold text-blue-900">This is a sample passport for demonstration purposes.</p>
+            <h1 className="text-sm font-semibold text-blue-900">Sample Cush Passport — Illustrative Cross-Border Financial Assessment</h1>
             <p className="text-xs text-blue-700 mt-0.5">All values on this page are illustrative and do not represent a real applicant or production assessment.</p>
           </div>
         </div>
@@ -158,7 +158,7 @@ export default function SamplePassport() {
         <div className="text-center pb-4 space-y-1">
           <p className="text-xs text-slate-400">This demonstration contains illustrative values only and is not a real assessment.</p>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

@@ -1,0 +1,18 @@
+User-agent: *
+Allow: /
+Allow: /verify
+Allow: /verify/how-it-works
+Allow: /verify/pricing
+Allow: /verify/api
+Allow: /verify/api-reference
+Allow: /verify/apply
+Allow: /privacy-policy
+Allow: /terms-of-service
+Disallow: /api/
+Disallow: /verify/workspace
+Disallow: /verify/login
+Disallow: /verify/activate
+Disallow: /verify/register
+Disallow: /verify/complete
+
+Sitemap: https://verify.we-cush.com/sitemap.xml

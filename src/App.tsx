@@ -25,6 +25,7 @@ const CushVerifyActivation = lazy(() => import('@/pages/CushVerifyAuth').then((m
 const CushVerifyInvitationRegistration = lazy(() => import('@/pages/CushVerifyAuth').then((module) => ({ default: module.CushVerifyInvitationRegistration })))
 const CushVerifyCompleteRegistration = lazy(() => import('@/pages/CushVerifyAuth').then((module) => ({ default: module.CushVerifyCompleteRegistration })))
 import { useAuth } from '@/hooks/useAuth'
+import { useSeo } from '@/hooks/useSeo'
 import VisitorAnalytics from '@/components/visitor-intelligence/VisitorAnalytics'
 import SessionInactivityGuard from '@/components/auth/SessionInactivityGuard'
 import CushVerifyInactivityGuard from '@/components/auth/CushVerifyInactivityGuard'
@@ -206,19 +207,8 @@ function AppRoutes() {
   const [location] = useLocation()
   const dedicatedVerifyHost = isCushVerifyHost(window.location.hostname)
   const stagingVerifyBuild = import.meta.env.VITE_DEFAULT_APP === 'verify'
-  const verifyExperience = dedicatedVerifyHost || stagingVerifyBuild
 
-  useEffect(() => {
-    document.title = verifyExperience
-      ? 'Cush Verify | Institutional Verification'
-      : 'Cush Passport — Global Credit Identity'
-    if (verifyExperience) {
-      document.querySelector('meta[name="description"]')?.setAttribute(
-        'content',
-        'Cush Verify helps approved institutions request consent-led identity and financial reports.',
-      )
-    }
-  }, [verifyExperience])
+  useSeo(stagingVerifyBuild && location === '/' ? '/verify' : location)
 
   if (dedicatedVerifyHost || (import.meta.env.DEV && isCushVerifyPath(location))) {
     return <CushVerifyRoutes />
