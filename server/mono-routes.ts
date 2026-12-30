@@ -59,8 +59,19 @@ function providerFailure(res: import("express").Response, error: unknown) {
     return res.status(503).json({ error: "Mono is not configured on the production server." });
   }
   if (error instanceof MonoRequestError) {
+    console.warn("Mono provider request failed", {
+      endpoint: error.endpoint,
+      failureKind: error.failureKind,
+      providerStatus: error.providerStatus ?? null,
+      providerRequestId: error.providerRequestId ?? null,
+    });
     const status = error.status === 429 ? 429 : error.status >= 500 ? 503 : 400;
-    return res.status(status).json({ error: "Mono could not complete the request. Check the details and try again." });
+    return res.status(status).json({
+      error: "Mono could not complete the request. Check the details and try again.",
+      failureKind: error.failureKind,
+      providerStatus: error.providerStatus ?? null,
+      ...(error.providerRequestId ? { providerRequestId: error.providerRequestId } : {}),
+    });
   }
   console.error("Mono integration request failed.");
   return res.status(503).json({ error: "Mono is temporarily unavailable." });

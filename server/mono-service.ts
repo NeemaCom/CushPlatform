@@ -30,14 +30,36 @@ export class MonoNotConfiguredError extends Error {
   }
 }
 
-export class MonoRequestError extends Error {
-  readonly status: number;
+export type MonoRequestFailureKind = "transport" | "http" | "invalid_json";
 
-  constructor(status: number) {
+export class MonoRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly endpoint: string,
+    readonly failureKind: MonoRequestFailureKind,
+    readonly providerStatus?: number,
+    readonly providerRequestId?: string,
+  ) {
     super("Mono could not complete the request.");
     this.name = "MonoRequestError";
-    this.status = status;
   }
+}
+
+function diagnosticEndpoint(path: string): string {
+  const pathname = path.split("?", 1)[0];
+  return pathname
+    .replace(/(\/v2\/accounts\/)[^/]+/g, "$1:accountId")
+    .slice(0, 128);
+}
+
+function providerRequestId(response: Response): string | undefined {
+  for (const header of ["x-request-id", "request-id", "x-correlation-id", "x-amzn-requestid"]) {
+    const candidate = response.headers.get(header)?.trim();
+    if (candidate && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
 }
 
 export class MonoClient {
@@ -57,6 +79,7 @@ export class MonoClient {
     } = {},
   ): Promise<T> {
     const url = new URL(`${MONO_API_ROOT}${path}`);
+    const endpoint = diagnosticEndpoint(path);
     for (const [key, value] of Object.entries(options.query ?? {})) {
       url.searchParams.set(key, value);
     }
@@ -74,19 +97,31 @@ export class MonoClient {
         signal: AbortSignal.timeout(20_000),
       });
     } catch {
-      throw new MonoRequestError(503);
+      throw new MonoRequestError(503, endpoint, "transport");
     }
 
     if (!response.ok) {
       // Deliberately discard Mono's response body: it can contain identity or
       // financial details and must not reach application logs or clients.
-      throw new MonoRequestError(response.status);
+      throw new MonoRequestError(
+        response.status,
+        endpoint,
+        "http",
+        response.status,
+        providerRequestId(response),
+      );
     }
 
     try {
       return await response.json() as T;
     } catch {
-      throw new MonoRequestError(502);
+      throw new MonoRequestError(
+        502,
+        endpoint,
+        "invalid_json",
+        response.status,
+        providerRequestId(response),
+      );
     }
   }
 }

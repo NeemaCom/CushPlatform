@@ -54,16 +54,27 @@ describe("MonoClient", () => {
 
   it("rejects provider failures without exposing their response body", async () => {
     const fetcher = vi.fn(async () =>
-      new Response(JSON.stringify({ error: "sensitive provider details" }), { status: 400 }),
+      new Response(JSON.stringify({ error: "sensitive provider details" }), {
+        status: 400,
+        headers: { "x-request-id": "mono-request-123" },
+      }),
     );
     const client = new MonoClient("server-secret", fetcher as typeof fetch);
 
     await expect(client.request("/v2/accounts/account-id", { method: "POST", body: {} }))
-      .rejects.toMatchObject({ name: "MonoRequestError", status: 400 });
+      .rejects.toMatchObject({
+        name: "MonoRequestError",
+        status: 400,
+        endpoint: "/v2/accounts/:accountId",
+        failureKind: "http",
+        providerStatus: 400,
+        providerRequestId: "mono-request-123",
+      });
     try {
       await client.request("/v2/accounts/account-id", { method: "POST", body: {} });
     } catch (error) {
       expect((error as Error).message).not.toContain("sensitive provider details");
+      expect(JSON.stringify(error)).not.toContain("sensitive provider details");
     }
   });
 
